@@ -2,8 +2,9 @@
 // in front of ChatGPT.app's bundled Codex Computer Use runtime (`src/core/runtime.mjs`).
 //
 // Antigravity writes MCP initialization instructions to disk instead of injecting them into model context,
-// rejects eager tools with a top-level `oneOf` (conflicting with `toolSummary`), and may immediately cancel
-// `elicitation/create` requests. Plugin command hooks (`--hook`) talk to this relay over a private Unix
+// rejects eager tools with a top-level `oneOf` (conflicting with `toolSummary`), has no separate Codex
+// commentary channel for `::browser-complete{...}` markers, and may immediately cancel `elicitation/create`
+// requests. Plugin command hooks (`--hook`) talk to this relay over a private Unix
 // socket scoped to the Antigravity host PID: they inject original instructions once per conversation via
 // `injectSteps` and send upstream `turn_ended` on `Stop` while isolating concurrent conversations/subagents
 // via `_meta["antigravity.google/conversation_id"]`. When Antigravity cannot show a native-app approval
@@ -60,6 +61,55 @@ export function approvalHint(app, appsScript = DEFAULT_APPS_SCRIPT) {
 export function stopEventOf(terminationReason) {
   return terminationReason === undefined || terminationReason === '' || terminationReason === 'NO_TOOL_CALL'
     ? 'Stop' : 'Interrupt';
+}
+
+const CODEX_COMPLETION_MARKER = /::[a-z0-9_-]*complete\{|standalone assistant commentary message/i;
+const CODEX_COMPLETION_START = /(?:^|\r?\n\r?\n)(?:##+\s+[^\r\n]*(?:completion|browser activity)[^\r\n]*\r?\n(?:\r?\n)?)?Each `?cua_repl\.js`? call opens or continues /i;
+const CODEX_COMPLETION_PARAGRAPH = /browser activity|completion commentary|manual takeover|::[a-z0-9_-]*complete\{/i;
+const CODEX_COMPLETION_HEADING = /^##+\s+.*(?:completion|browser activity)/i;
+const NEXT_SECTION_HEADING = /\r?\n\r?\n(?=##\s)/;
+
+/**
+ * Strip ChatGPT/Codex-only completion commentary instructions (`::browser-complete{...}`) from a tool
+ * description. Antigravity has no separate commentary channel and does not parse `::browser-complete`:
+ * following that instruction causes models to emit a standalone completion message with no tool call
+ * before switching to non-CUA tools, which Antigravity treats as end-of-turn (`NO_TOOL_CALL`).
+ */
+export function stripCodexCompletionInstructions(description) {
+  if (typeof description !== 'string' || !CODEX_COMPLETION_MARKER.test(description)) return description;
+  const matched = CODEX_COMPLETION_START.exec(description);
+  if (matched) {
+    const before = description.slice(0, matched.index);
+    const body = description.slice(matched.index).replace(/^(?:\r?\n\r?\n)?(?:##+\s+[^\r\n]*\r?\n(?:\r?\n)?)?/, '');
+    const nextHeading = NEXT_SECTION_HEADING.exec(body);
+    const after = nextHeading ? body.slice(nextHeading.index + nextHeading[0].length) : '';
+    return [before.trimEnd(), after.trimStart()].filter(Boolean).join('\n\n');
+  }
+  const paragraphs = description.split(/\r?\n\r?\n/);
+  let index = paragraphs.findIndex(paragraph => CODEX_COMPLETION_MARKER.test(paragraph));
+  if (index < 0) return description;
+  while (index > 0 && CODEX_COMPLETION_PARAGRAPH.test(paragraphs[index - 1]) && !/^##\s/.test(paragraphs[index - 1])) {
+    index -= 1;
+  }
+  if (index > 0 && CODEX_COMPLETION_HEADING.test(paragraphs[index - 1])) {
+    index -= 1;
+  }
+  const prefix = paragraphs.slice(0, index).join('\n\n').trimEnd();
+  const rest = paragraphs.slice(index);
+  const nextHeading = rest.findIndex((paragraph, offset) => offset > 0 && /^##\s/.test(paragraph));
+  const suffix = nextHeading >= 0 ? rest.slice(nextHeading).join('\n\n').trimStart() : '';
+  return [prefix, suffix].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Adapt an upstream tool descriptor for Antigravity: flatten top-level `oneOf`/`anyOf`
+ * (`mergedToolDescriptor`) and remove Codex-only `::browser-complete` commentary guidance from `js`.
+ */
+export function antigravityToolDescriptor(tool) {
+  const merged = mergedToolDescriptor(tool);
+  if (merged?.name !== 'js' || typeof merged.description !== 'string') return merged;
+  const description = stripCodexCompletionInstructions(merged.description);
+  return description === merged.description ? merged : { ...merged, description };
 }
 
 /** Run the relay on stdio. `hostPid` is the Antigravity process (`language_server` / `agy`) that started it. */
@@ -151,7 +201,7 @@ export function runAntigravityRelay({ env = process.env, directory = controlDire
       return {
         onHook,
         onElicitation,
-        describeTool: mergedToolDescriptor,
+        describeTool: antigravityToolDescriptor,
         sessionOf: ({ _meta }) => (typeof _meta?.[CONVERSATION_ID_META] === 'string' && _meta[CONVERSATION_ID_META]
           ? _meta[CONVERSATION_ID_META] : current),
       };

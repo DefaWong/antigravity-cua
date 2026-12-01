@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
+  antigravityToolDescriptor,
   approvalHint,
   CONVERSATION_ID_META,
   controlDirectory,
@@ -16,6 +17,7 @@ import {
   launcherOf,
   runAntigravityHook,
   stopEventOf,
+  stripCodexCompletionInstructions,
 } from '../src/relay/antigravity.mjs';
 
 // Antigravity setup refuses Windows for now: the relay and its hooks meet on a Unix socket.
@@ -306,4 +308,64 @@ test('the hook always prints valid JSON `{}` and never fails without a relay, wi
   assert.equal(controlDirectory({ env: { HOME: '/home/a' } }), '/home/a/.local/state/antigravity-cua');
   assert.equal(controlDirectory({ env: { HOME: '/home/a', XDG_STATE_HOME: '/s' } }), '/s/antigravity-cua');
   assert.equal(controlDirectory({ env: { HOME: `/home/${'a'.repeat(60)}` }, temporary: '/tmp', uid: 501 }), '/tmp/antigravity-cua-501');
+});
+
+const SAMPLE_CUA_DOCS = [
+  'Control native apps on the user’s computer.\n\n```javascript\nawait cua.getState();\n```',
+  'Browser APIs are disabled.',
+  'If the user specifies an app to use:\n\n```javascript\nlet app = await cua.getApp("Example App");\n```',
+  'To add other content to the tool result, use `nodeRepl.write(value)` and `await nodeRepl.emitImage(image)`.',
+].join('\n\n');
+
+const SAMPLE_AUDIO_DOCS = '## Computer audio\n\nRecord system output across apps with `cua.computer`.';
+
+const SAMPLE_CODEX_COMPLETION = [
+  'Each `cua_repl.js` call opens or continues a browser activity. Keep consecutive calls together. The activity stays open across messages until you emit completion commentary.',
+  '**Manual takeover takes priority over the table below.** Explain the required step in your final reply.',
+  'Completion is a standalone assistant commentary message containing only `::browser-complete{title="<headline>"}`. Never put it in a tool call or final reply.',
+  'For an open browser activity:\n\n| Next action | Required output order |\n| --- | --- |\n| Another CUA call | Continue without completion. |\n| A non-CUA tool, final reply, or chat question | Finish required tab marking, emit completion, then take that action in the same response. |',
+  'With no open activity, emit no completion.',
+].join('\n\n');
+
+test('antigravityToolDescriptor strips Codex ::browser-complete commentary guidance while preserving CUA docs and schema flattening', unix, async () => {
+  // 1. Standard upstream desktop layout: strips task-completion.md, preserves core docs.
+  const desktopOnly = `${SAMPLE_CUA_DOCS}\n\n${SAMPLE_CODEX_COMPLETION}`;
+  assert.equal(stripCodexCompletionInstructions(desktopOnly), SAMPLE_CUA_DOCS);
+
+  // 2. With optional audio section before task-completion.md: preserves audio docs.
+  const withAudio = `${SAMPLE_CUA_DOCS}\n\n${SAMPLE_AUDIO_DOCS}\n\n${SAMPLE_CODEX_COMPLETION}`;
+  assert.equal(stripCodexCompletionInstructions(withAudio), `${SAMPLE_CUA_DOCS}\n\n${SAMPLE_AUDIO_DOCS}`);
+
+  // 3. With a hypothetical heading section appended after task-completion.md: preserves trailing section.
+  const withTrailingSection = `${SAMPLE_CUA_DOCS}\n\n${SAMPLE_CODEX_COMPLETION}\n\n## Future capability\n\nDetails.`;
+  assert.equal(stripCodexCompletionInstructions(withTrailingSection), `${SAMPLE_CUA_DOCS}\n\n## Future capability\n\nDetails.`);
+
+  // 4. Fallback when upstream rewords the opening sentence but keeps ::browser-complete.
+  const reworded = [
+    SAMPLE_CUA_DOCS,
+    '## Task completion',
+    'While a browser activity is open, keep CUA calls grouped.',
+    'Emit a standalone assistant commentary message containing only `::browser-complete{title="<headline>"}` before switching tools.',
+  ].join('\n\n');
+  assert.equal(stripCodexCompletionInstructions(reworded), SAMPLE_CUA_DOCS);
+
+  // 5. Plain descriptions and non-js tools stay untouched.
+  assert.equal(stripCodexCompletionInstructions('Plain description.'), 'Plain description.');
+  const resetTool = { name: 'js_reset', description: `Reset.\n\n${SAMPLE_CODEX_COMPLETION}`, inputSchema: { type: 'object', properties: {} } };
+  assert.equal(antigravityToolDescriptor(resetTool), resetTool);
+
+  // 6. End-to-end over the MCP relay with both oneOf flattening and completion stripping active.
+  await withRelay(async ({ client }) => {
+    const { tools } = await client.listTools();
+    const jsTool = tools.find(tool => tool.name === 'js');
+    assert.equal(jsTool.description, SAMPLE_CUA_DOCS);
+    assert.doesNotMatch(jsTool.description, /browser-complete|completion commentary|Manual takeover/i);
+    assert.equal(jsTool.inputSchema.oneOf, undefined);
+    assert.ok(jsTool.inputSchema.properties.code);
+  }, {
+    extraEnv: {
+      LCU_FIXTURE_JS_DESCRIPTION: desktopOnly,
+      LCU_FIXTURE_JS_ONE_OF: '1',
+    },
+  });
 });
