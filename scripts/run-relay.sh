@@ -4,9 +4,16 @@ set -eu
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_PATH="${ANTIGRAVITY_CUA_APP_PATH:-/Applications/ChatGPT.app}"
 NODE_BIN="$APP_PATH/Contents/Resources/cua_node/bin/node"
+NODE_REPL_BIN="$APP_PATH/Contents/Resources/cua_node/bin/node_repl"
+SKY_APP="$APP_PATH/Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
 
-if [ ! -x "$NODE_BIN" ]; then
-  echo "antigravity-cua: ChatGPT.app Node runtime not found at $NODE_BIN. Install the official ChatGPT desktop app." >&2
+if [ ! -d "$APP_PATH" ]; then
+  echo "antigravity-cua: official ChatGPT/Codex desktop app not found at $APP_PATH. Install it from https://chatgpt.com/download/ (Apple Silicon)." >&2
+  exit 127
+fi
+
+if [ ! -x "$NODE_BIN" ] || [ ! -x "$NODE_REPL_BIN" ] || [ ! -d "$SKY_APP" ]; then
+  echo "antigravity-cua: $APP_PATH is missing its bundled Codex CUA runtime (cua_node / Codex Computer Use.app). Please update ChatGPT.app from https://chatgpt.com/download/." >&2
   exit 127
 fi
 
