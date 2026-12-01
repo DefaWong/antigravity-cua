@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "cua": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/run-relay.sh"
+      ],
+      "timeoutSeconds": 3600,
+      "tools": {
+        "js": {
+          "eager": true
+        },
+        "js_reset": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

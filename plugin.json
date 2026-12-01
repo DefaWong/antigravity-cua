@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-cua",
+  "displayName": "Computer Use",
+  "version": "0.1.0",
+  "logo": "assets/logo.png",
+  "description": "macOS desktop Computer Use for Antigravity, powered by the locally installed ChatGPT/Codex CUA runtime (forked from LCU).",
+  "suggestedPrompts": [
+    "List my running macOS apps and inspect Finder with Computer Use",
+    "Show which macOS apps are currently approved for Computer Use",
+    "Control a macOS desktop app using Computer Use"
+  ]
+}

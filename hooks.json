@@ -1,0 +1,25 @@
+{
+  "antigravity-cua": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/run-hook.sh",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/run-hook.sh",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/run-hook.sh",
+        "timeout": 60
+      }
+    ]
+  }
+}
