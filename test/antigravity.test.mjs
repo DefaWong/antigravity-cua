@@ -84,36 +84,33 @@ test('Antigravity relay lists only the original js and js_reset with original in
   });
 });
 
-test('SessionStart and PreInvocation inject original instructions once per conversation as injectSteps', unix, async () => {
+test('hooks stay silent without injectSteps while first js call prepends original instructions once per conversation', unix, async () => {
   await withRelay(async ({ hook, js }) => {
     const start = await hook('SessionStart', 'conv-1');
     assert.equal(start.status, 0);
-    assert.deepEqual(JSON.parse(start.stdout), {
-      injectSteps: [{ systemMessage: { systemMessage: 'Original CUA initialization guide.' } }],
-    });
-    // PreInvocation for the same conversation does not repeat instructions.
-    assert.deepEqual(JSON.parse((await hook('PreInvocation', 'conv-1', { invocationNum: 0 })).stdout), {});
-    assert.deepEqual(await js('one', 'conv-1'), ['one']);
+    assert.deepEqual(JSON.parse(start.stdout), {});
+    const pre0 = await hook('PreInvocation', 'conv-1', { invocationNum: 0 });
+    assert.equal(pre0.status, 0);
+    assert.deepEqual(JSON.parse(pre0.stdout), {});
+    assert.deepEqual(await js('one', 'conv-1'), [INSTRUCTIONS_BLOCK, 'one']);
+    assert.deepEqual(await js('two', 'conv-1'), ['two']);
     assert.deepEqual(JSON.parse((await hook('PreInvocation', 'conv-1', { invocationNum: 1 })).stdout), {});
-    // A second conversation whose SessionStart missed the relay gets instructions on PreInvocation once.
-    const pre = await hook('PreInvocation', 'conv-2', { invocationNum: 0 });
-    assert.deepEqual(JSON.parse(pre.stdout), {
-      injectSteps: [{ systemMessage: { systemMessage: 'Original CUA initialization guide.' } }],
-    });
+    // A second conversation also stays silent on hooks and gets instructions once on its first js call.
+    assert.deepEqual(JSON.parse((await hook('PreInvocation', 'conv-2', { invocationNum: 0 })).stdout), {});
+    assert.deepEqual(await js('first', 'conv-2'), [INSTRUCTIONS_BLOCK, 'first']);
+    assert.deepEqual(await js('second', 'conv-2'), ['second']);
     assert.deepEqual(JSON.parse((await hook('PreInvocation', 'conv-2', { invocationNum: 1 })).stdout), {});
   });
 });
 
 test('per-call conversation_id keeps concurrent conversations and subagents isolated across Stop and PreInvocation', unix, async () => {
   await withRelay(async ({ hook, js, entries, until }) => {
-    await hook('SessionStart', 'parent-conv');
     await hook('PreInvocation', 'parent-conv', { invocationNum: 0 });
-    assert.deepEqual(await js('parent-1', 'parent-conv'), ['parent-1']);
+    assert.deepEqual(await js('parent-1', 'parent-conv'), [INSTRUCTIONS_BLOCK, 'parent-1']);
 
     // Starting a subagent conversation must not interrupt the parent's active turn.
-    await hook('SessionStart', 'child-conv');
     await hook('PreInvocation', 'child-conv', { invocationNum: 0 });
-    assert.deepEqual(await js('child-1', 'child-conv'), ['child-1']);
+    assert.deepEqual(await js('child-1', 'child-conv'), [INSTRUCTIONS_BLOCK, 'child-1']);
     await hook('Stop', 'child-conv', { terminationReason: 'NO_TOOL_CALL' });
     await until(list => list.length === 3);
 
@@ -146,7 +143,6 @@ test('Stop maps terminationReason to Stop vs Interrupt and PreInvocation(0) clos
   assert.equal(stopEventOf('MAX_INVOCATIONS'), 'Interrupt');
 
   await withRelay(async ({ hook, js, entries, until }) => {
-    await hook('SessionStart', 'conv-a');
     await js('turn-1', 'conv-a');
     await hook('Stop', 'conv-a', { terminationReason: 'USER_CANCELED' });
     await until(list => list.length === 2);
@@ -205,7 +201,6 @@ test('calls without conversation_id metadata use the fallback session and Stop a
 
 test('a failed turn end is retried before the next call and refuses calls while cleanup still fails', unix, async () => {
   await withRelay(async ({ hook, js, entries }) => {
-    await hook('SessionStart', 'fail-once-session');
     await js('one', 'fail-once-session');
     await hook('Stop', 'fail-once-session', { terminationReason: 'NO_TOOL_CALL' });
     await js('two', 'fail-once-session');
@@ -214,7 +209,6 @@ test('a failed turn end is retried before the next call and refuses calls while 
     assert.equal(list[2].args.turn_id, turnOf(list[0]).turn_id);
     assert.notEqual(turnOf(list[3]).turn_id, turnOf(list[0]).turn_id);
 
-    await hook('SessionStart', 'fail-session');
     await js('three', 'fail-session');
     await hook('Stop', 'fail-session', { terminationReason: 'NO_TOOL_CALL' });
     const refused = await (async () => { try { return await js('four', 'fail-session'); } catch (error) { return error.message; } })();
@@ -226,9 +220,9 @@ test('a failed turn end is retried before the next call and refuses calls while 
 test('native-app elicitation forwards form when supported and falls back to `lcu apps allow` hint on cancel', unix, async () => {
   // 1. Host advertises form elicitation and answers with a choice -> mapped cleanly, no hint.
   const seenForms = [];
-  await withRelay(async ({ hook, js }) => {
-    await hook('SessionStart', 'conv-elicit');
-    const [sessionReply] = await js('approval-native', 'conv-elicit');
+  await withRelay(async ({ js }) => {
+    const [instructions, sessionReply] = await js('approval-native', 'conv-elicit');
+    assert.equal(instructions, INSTRUCTIONS_BLOCK);
     assert.deepEqual(JSON.parse(sessionReply), { action: 'accept', content: {}, _meta: { persist: 'session' } });
     assert.deepEqual(seenForms[0].requestedSchema.properties.choice.enum, ['once', 'session', 'always', 'decline']);
     // Agent host app is declined by host-guard before elicitation reaches the host.
@@ -243,18 +237,17 @@ test('native-app elicitation forwards form when supported and falls back to `lcu
   });
 
   // 2. Host declines -> mapped to decline, no hint.
-  await withRelay(async ({ hook, js }) => {
-    await hook('SessionStart', 'conv-decline');
-    assert.deepEqual(await js('approval-native', 'conv-decline'), [JSON.stringify({ action: 'decline' })]);
+  await withRelay(async ({ js }) => {
+    assert.deepEqual(await js('approval-native', 'conv-decline'), [INSTRUCTIONS_BLOCK, JSON.stringify({ action: 'decline' })]);
   }, {
     elicitation: { form: {} },
     onElicit: async () => ({ action: 'decline' }),
   });
 
   // 3. Host advertises elicitation but cancels (Antigravity CLI 1.5.11 behavior) -> cancel + approvalHint.
-  await withRelay(async ({ hook, js }) => {
-    await hook('SessionStart', 'conv-cancel');
-    const [decision, hint] = await js('approval-native', 'conv-cancel');
+  await withRelay(async ({ js }) => {
+    const [instructions, decision, hint] = await js('approval-native', 'conv-cancel');
+    assert.equal(instructions, INSTRUCTIONS_BLOCK);
     assert.deepEqual(JSON.parse(decision), { action: 'cancel' });
     assert.equal(hint, approvalHint('dev.lcu.NativeFixture.generated'));
     // Overlapping calls receive no hint because an elicitation does not name which call triggered it.
@@ -267,9 +260,8 @@ test('native-app elicitation forwards form when supported and falls back to `lcu
   });
 
   // 4. Browser origin approval via LCU_APPROVED_ORIGINS works without prompting.
-  await withRelay(async ({ hook, js }) => {
-    await hook('SessionStart', 'conv-origin');
-    assert.deepEqual(await js('approval', 'conv-origin'), ['accept']);
+  await withRelay(async ({ js }) => {
+    assert.deepEqual(await js('approval', 'conv-origin'), [INSTRUCTIONS_BLOCK, 'accept']);
   }, {
     extraEnv: { LCU_APPROVED_ORIGINS: JSON.stringify(['http://127.0.0.1:8080']) },
   });
@@ -290,8 +282,9 @@ test('the hook always prints valid JSON `{}` and never fails without a relay, wi
     const written = [];
     const write = text => written.push(text);
     await runAntigravityHook({ stdin: 'not json', directory, write });
-    await runAntigravityHook({ stdin: JSON.stringify({ hookEventName: 'SessionStart', conversationId: 'c' }),
+    await runAntigravityHook({ stdin: JSON.stringify({ hookEventName: 'PreInvocation', conversationId: 'c' }),
       directory: join(directory, 'missing'), write });
+    await runAntigravityHook({ stdin: JSON.stringify({ hookEventName: 'SessionStart', conversationId: 'c' }), directory, write });
     await runAntigravityHook({ stdin: JSON.stringify({ hookEventName: 'PreToolUse', conversationId: 'c' }), directory, write });
     const stale = join(directory, `${process.pid}-1.sock`);
     spawnSync(process.execPath, ['-e', `require('node:net').createServer().listen(${JSON.stringify(stale)}, () => process.exit(0))`]);
@@ -300,7 +293,7 @@ test('the hook always prints valid JSON `{}` and never fails without a relay, wi
       stdin: JSON.stringify({ hookEventName: 'Stop', conversationId: 'c', terminationReason: 'NO_TOOL_CALL' }),
       directory, write, parent: process.pid,
     });
-    assert.deepEqual(written, ['{}', '{}', '{}', '{}']);
+    assert.deepEqual(written, ['{}', '{}', '{}', '{}', '{}']);
     assert.equal(existsSync(stale), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -9,7 +9,7 @@ Reuses the locally installed official `/Applications/ChatGPT.app` Codex Computer
 - **Native Antigravity Plugin**: Self-contained `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/AGENTS.md` + `skills/cua-apps/SKILL.md`, toggled cleanly from Antigravity's Customizations page.
 - **Desktop Computer Use (`js`, `js_reset`)**: Inspect macOS AXUIElement trees, capture app screenshots, click, drag, scroll, press keys, and type text via the persistent JS REPL.
 - **Unicode / Chinese Input Fix**: Automatically routes non-ASCII text through native paste (working around `openai/codex#27494`).
-- **Turn Lifecycle & Session Isolation**: Antigravity `SessionStart` / `PreInvocation` / `Stop` hooks inject original runtime instructions once per conversation, isolate concurrent conversations and subagents, clean up `SkyComputerUseService` turn state / event taps, and auto-recover stale services after `ChatGPT.app` updates.
+- **Turn Lifecycle & Session Isolation**: Antigravity `PreInvocation` / `Stop` hooks isolate concurrent conversations and subagents, clean up `SkyComputerUseService` turn state / event taps, and auto-recover stale services after `ChatGPT.app` updates without injecting `SessionStart` system messages into unrelated conversations.
 - **Touch ID App Approval (`scripts/cua-apps.sh`)**: Manage permanently allowed apps behind macOS Touch ID / password (`bin/cua-owner-auth`), with automatic host-app self-approval protection (`host-guard`).
 
 ## Requirements

@@ -6,7 +6,7 @@ macOS desktop Computer Use is provided by the `antigravity-cua` plugin (`js` and
 - Use Computer Use (`js` / `js_reset`) when interacting with native macOS desktop applications, visually inspecting app UI, or automating GUI flows that lack a CLI/API.
 - Prefer direct shell commands, APIs, MCP connectors, or Antigravity's built-in `browser` subagent / `chrome-devtools` MCP for non-GUI tasks and web browsing unless the user specifically wants desktop UI control.
 - On the first `js` call of a session (or after `js_reset`), follow the runtime documentation returned by the tool (`await cua.getState()` or `let app = await cua.getApp("App Name")`).
-- If the user asks for desktop Computer Use while `js` / `js_reset` are unavailable (or a `[antigravity-cua] Unavailable:` notice was injected at session start), do not silently improvise with AppleScript/JXA — report the exact missing prerequisite (install or update `/Applications/ChatGPT.app` from `https://chatgpt.com/download/`, or run `scripts/build.sh`) and mention macOS Accessibility & Screen Recording permissions.
+- If the user asks for desktop Computer Use while `js` / `js_reset` are unavailable, do not silently improvise with AppleScript/JXA — report the exact missing prerequisite (macOS on Apple Silicon, install or update `/Applications/ChatGPT.app` from `https://chatgpt.com/download/`, or run `scripts/build.sh`) and mention macOS Accessibility & Screen Recording permissions.
 
 ## App Approval & Safety
 - Per-app approvals are enforced by macOS Computer Use. Never attempt to control or approve Antigravity itself (`com.google.antigravity`) or terminal emulators (`Terminal`, `iTerm2`, etc.).

@@ -4,11 +4,13 @@
 // Antigravity writes MCP initialization instructions to disk instead of injecting them into model context,
 // rejects eager tools with a top-level `oneOf` (conflicting with `toolSummary`), has no separate Codex
 // commentary channel for `::browser-complete{...}` markers, and may immediately cancel `elicitation/create`
-// requests. Plugin command hooks (`--hook`) talk to this relay over a private Unix
-// socket scoped to the Antigravity host PID: they inject original instructions once per conversation via
-// `injectSteps` and send upstream `turn_ended` on `Stop` while isolating concurrent conversations/subagents
-// via `_meta["antigravity.google/conversation_id"]`. When Antigravity cannot show a native-app approval
-// form, the call result guides the model to run `scripts/cua-apps.sh allow <App>` (Touch ID / password).
+// requests. Plugin command hooks (`--hook`) talk to this relay over a private Unix socket scoped to the
+// Antigravity host PID: they close missed prior turns on `PreInvocation` and send upstream `turn_ended` on
+// `Stop` while isolating concurrent conversations/subagents via `_meta["antigravity.google/conversation_id"]`.
+// Original upstream instructions are prepended on demand to a conversation's first Computer Use tool result
+// (in `hook-relay.mjs`) instead of injecting system messages into unrelated conversations. When Antigravity
+// cannot show a native-app approval form, the call result guides the model to run
+// `scripts/cua-apps.sh allow <App>` (Touch ID / password).
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,12 +35,11 @@ const DEFAULT_RUNTIME = join(PLUGIN_ROOT, 'src', 'core', 'runtime.mjs');
 
 /** The Antigravity hook events registered in `hooks.json`, with the upstream turn-end event each maps to. */
 export const HOOK_EVENTS = {
-  SessionStart: null,
   PreInvocation: null,
   Stop: 'Stop',
 };
 /** Seconds Antigravity gives each hook (`timeout` in `hooks.json`); the hook times out slightly earlier. */
-export const HOOK_TIMEOUTS = { SessionStart: 10, PreInvocation: 30, Stop: 60 };
+export const HOOK_TIMEOUTS = { PreInvocation: 30, Stop: 60 };
 /** Per-call metadata key Antigravity attaches to `tools/call` naming the active conversation or subagent. */
 export const CONVERSATION_ID_META = 'antigravity.google/conversation_id';
 /** Ancestors of the hook checked for a relay: `sh -c`, then `language_server` / `agy` (plus wrappers). */
@@ -117,7 +118,7 @@ export function runAntigravityRelay({ env = process.env, directory = controlDire
   return runHookRelay({
     ...options, env, directory, name: 'antigravity', host: 'Antigravity', approvalReason: APPROVAL_REASON,
     harness: (relay) => {
-      const { client, sessions, fallback, stateOf, finish, noteApproval } = relay;
+      const { sessions, fallback, stateOf, finish, noteApproval } = relay;
       let current;
 
       async function onElicitation(params, { signal }) {
@@ -154,26 +155,14 @@ export function runAntigravityRelay({ env = process.env, directory = controlDire
         return { action: 'cancel' };
       }
 
-      function instructionsFor(state) {
-        if (state.told) return {};
-        const instructions = client.instructions;
-        if (!instructions) return {};
-        state.told = true;
-        return { systemMessage: instructions };
-      }
-
       async function onHook({ hookEventName: event, conversationId, invocationNum, terminationReason }) {
         if (!Object.hasOwn(HOOK_EVENTS, event) || typeof conversationId !== 'string' || !conversationId) {
           throw new Error('Expected an Antigravity hook event and conversationId');
         }
-        if (event === 'SessionStart') {
-          current = conversationId;
-          return instructionsFor(stateOf(conversationId));
-        }
         if (event === 'PreInvocation') {
           const early = current === undefined ? sessions.get(fallback) : undefined;
           if (early) {
-            if (invocationNum > 0) return early.told ? {} : instructionsFor(early);
+            if (invocationNum > 0) return {};
             current = conversationId;
             if (early.told) stateOf(conversationId).told = true;
             if (early.active) await finish(fallback, early.active.calls > 0 ? 'Interrupt' : 'Stop').catch(() => {});
@@ -183,7 +172,7 @@ export function runAntigravityRelay({ env = process.env, directory = controlDire
           if ((invocationNum === undefined || invocationNum === 0) && state.active) {
             await finish(conversationId, state.active.calls > 0 ? 'Interrupt' : 'Stop').catch(() => {});
           }
-          return instructionsFor(state);
+          return {};
         }
         // Stop
         const stopEvent = stopEventOf(terminationReason);
@@ -210,9 +199,8 @@ export function runAntigravityRelay({ env = process.env, directory = controlDire
 }
 
 /**
- * Antigravity command hook: notify the relay for this Antigravity host process about `hookEventName`,
- * and print `injectSteps` for `SessionStart`/`PreInvocation` when the relay returns original instructions.
- * Always writes valid JSON (`{}` when nothing to inject) and exits 0 so Antigravity is never blocked.
+ * Antigravity command hook: notify the relay for this Antigravity host process about `hookEventName`
+ * (`PreInvocation` / `Stop`). Always writes valid JSON (`{}`) and exits 0 so Antigravity is never blocked.
  */
 export async function runAntigravityHook({
   stdin = readFileSync(0, 'utf8'), env = process.env, directory = controlDirectory({ env }),
@@ -237,16 +225,8 @@ export async function runAntigravityHook({
     ...(typeof input.invocationNum === 'number' ? { invocationNum: input.invocationNum } : {}),
     ...(typeof input.terminationReason === 'string' ? { terminationReason: input.terminationReason } : {}),
   };
-  const results = await askRelays(payload,
+  await askRelays(payload,
     { directory, parent, ancestors: HOOK_ANCESTORS, timeoutSeconds: HOOK_TIMEOUTS[event] });
-  const unique = [...new Set(results.map(result => result.systemMessage)
-    .filter(message => typeof message === 'string' && message))];
-  if ((event === 'SessionStart' || event === 'PreInvocation') && unique.length) {
-    write(JSON.stringify({
-      injectSteps: unique.map(text => ({ systemMessage: { systemMessage: text } })),
-    }));
-    return;
-  }
   write('{}');
 }
 
