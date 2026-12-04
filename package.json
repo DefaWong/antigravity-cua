@@ -1,6 +1,6 @@
 {
   "name": "antigravity-cua",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Native Antigravity plugin providing macOS desktop Computer Use via the locally installed ChatGPT/Codex CUA runtime.",

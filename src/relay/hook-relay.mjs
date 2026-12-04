@@ -266,7 +266,7 @@ export async function runHookRelay({
       });
       chmodSync(socketPath, 0o600);
     }
-    server = new Server({ name: 'antigravity-cua', version: '0.1.0' }, {
+    server = new Server({ name: 'antigravity-cua', version: '0.1.1' }, {
       capabilities: { tools: {} },
       instructions: client.instructions,
     });
